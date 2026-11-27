@@ -463,6 +463,14 @@ fn validate_account_address(value: &str) -> Result<()> {
     Ok(())
 }
 
+fn same_account_address(a: &str, b: &str) -> bool {
+    validate_account_address(a).is_ok()
+        && validate_account_address(b).is_ok()
+        && a[2..]
+            .trim_start_matches('0')
+            .eq_ignore_ascii_case(b[2..].trim_start_matches('0'))
+}
+
 fn register_templates(handlebars: &mut Handlebars) -> Result<()> {
     let move_toml = include_str!("../../templates/Move.toml.hbs");
     let verifier_bn254 = include_str!("../../templates/verifier_bn254.move.hbs");
@@ -538,7 +546,9 @@ fn validate_generated_output(
         || manifest["protocol"] != "groth16"
         || manifest["package"] != options.package_name
         || manifest["module"] != options.module_name
-        || manifest["account_address"] != options.account_address
+        || !manifest["account_address"]
+            .as_str()
+            .is_some_and(|stored| same_account_address(stored, options.account_address))
         || manifest["upgrade_policy"] != "immutable"
         || !manifest["circuit_sha256"].is_null()
         || !hash_is_valid(&manifest["vk_sha256"])
@@ -621,7 +631,55 @@ fn read_bounded(mut file: File, max: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-#[cfg(test)]
+/// Runs the Aptos CLI without adding build artifacts to the generated package.
+#[doc(hidden)]
+pub fn run_aptos_test(package_dir: &Path) -> Result<()> {
+    let staging =
+        Output::new(package_dir).map_err(|err| Error::AptosTestFailed(err.to_string()))?;
+    let mut command = std::process::Command::new("aptos");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+
+        // SAFETY: the child performs only the async-signal-safe umask syscall before exec.
+        unsafe {
+            command.pre_exec(|| {
+                rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o077));
+                Ok(())
+            });
+        }
+    }
+    let aptos = command
+        .args(["move", "test", "--package-dir"])
+        .arg(package_dir)
+        .arg("--output-dir")
+        .arg(staging.scratch_path())
+        .output();
+    let failure = match aptos {
+        Ok(out) if out.status.success() => None,
+        Ok(out) => Some(format!(
+            "ERR_APTOS_TEST_FAILED: {}\nstdout:\n{}\nstderr:\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        )),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Some(
+            "ERR_APTOS_CLI_NOT_FOUND: install Aptos CLI or run without --run-aptos-test".into(),
+        ),
+        Err(err) => Some(err.to_string()),
+    };
+
+    match (failure, staging.discard_generated()) {
+        (None, Ok(())) => Ok(()),
+        (Some(message), Ok(())) => Err(Error::AptosTestFailed(message)),
+        (None, Err(cleanup)) => Err(Error::AptosTestFailed(cleanup.to_string())),
+        (Some(message), Err(cleanup)) => {
+            Err(Error::AptosTestFailed(format!("{message}\n{cleanup}")))
+        }
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
     use std::fs;
@@ -629,8 +687,7 @@ mod tests {
     #[test]
     fn force_guard_rejects_markers_modifications_and_unexpected_files() {
         let inputs = crate::formats::load_compact_bundle(
-            &Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/ark-mimc/artifacts/bn254/groth16_artifacts.json"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/arkworks-bn254.json"),
             None,
         )
         .unwrap();
@@ -695,8 +752,7 @@ mod tests {
     #[test]
     fn force_guard_rejects_nested_symlinks_without_external_mutation() {
         let inputs = crate::formats::load_compact_bundle(
-            &Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/ark-mimc/artifacts/bn254/groth16_artifacts.json"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/arkworks-bn254.json"),
             None,
         )
         .unwrap();
@@ -726,9 +782,8 @@ mod tests {
     #[test]
     fn generated_force_guard_checks_requested_identity_on_both_curves() {
         for curve in ["bn254", "bls12_381"] {
-            let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../../examples/ark-mimc/artifacts/{curve}/groth16_artifacts.json"
-            ));
+            let bundle = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("src/testdata/arkworks-{curve}.json"));
             let inputs = crate::formats::load_compact_bundle(&bundle, None).unwrap();
             let adapter = crate::curves::create_adapter(inputs.curve.canonical_name()).unwrap();
             let mut options = GenerateMovePackageOptions {

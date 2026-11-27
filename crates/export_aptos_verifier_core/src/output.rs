@@ -154,6 +154,31 @@ impl Output {
         ))
     }
 
+    pub(crate) fn scratch_path(&self) -> PathBuf {
+        self.recovery.join("output")
+    }
+
+    pub(crate) fn discard_generated(self) -> io::Result<()> {
+        let name = OsStr::new("output");
+        let discard = || {
+            let current = self.stage.open_dir(name)?;
+            if !current.same_object(&self.generated)? {
+                return Err(io::Error::other("scratch directory identity changed"));
+            }
+            drop(current);
+            #[cfg(target_os = "linux")]
+            self.generated.validate_cleanup_tree()?;
+            for child in self.generated.entries()? {
+                self.generated.remove_tree(&child)?;
+            }
+            self.stage.remove_empty_dir(name, &self.generated)?;
+            // Windows completes the scratch deletion only after its last handle closes.
+            drop(self.generated);
+            self.parent.remove_empty_dir(&self.stage_name, &self.stage)
+        };
+        discard().map_err(|error| Self::with_recovery(error, &self.recovery))
+    }
+
     pub(crate) fn check_existing(
         path: &Path,
         force: bool,
@@ -188,7 +213,7 @@ impl Output {
 
     pub(crate) fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
         self.write_inner(path, bytes)
-            .map_err(|e| self.with_recovery(e))
+            .map_err(|e| Self::with_recovery(e, &self.recovery))
     }
 
     fn write_inner(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
@@ -221,7 +246,7 @@ impl Output {
         let result = self
             .backup(force, guard)
             .and_then(|backup| self.commit(backup));
-        result.map_err(|e| self.with_recovery(e))
+        result.map_err(|e| Self::with_recovery(e, &self.recovery))
     }
 
     fn backup(
@@ -272,8 +297,23 @@ impl Output {
                 "staging identity changed; preserving recovery directory",
             ));
         }
+        self.cleanup(backup).map_err(|error| {
+            let destination = self.recovery.with_file_name(&self.name);
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "new output installed at {}. Cleanup failed ({error}); backup may be partial",
+                    destination.display()
+                ),
+            )
+        })
+    }
+
+    fn cleanup(&self, backup: Option<Dir>) -> io::Result<()> {
         if let Some(backup) = backup {
             // Never reopen a mutable backup name to choose the tree being deleted.
+            #[cfg(target_os = "linux")]
+            backup.validate_cleanup_tree()?;
             for name in backup.entries()? {
                 backup.remove_tree(&name)?;
             }
@@ -283,12 +323,12 @@ impl Output {
         self.parent.remove_empty_dir(&self.stage_name, &self.stage)
     }
 
-    fn with_recovery(&self, error: io::Error) -> io::Error {
+    fn with_recovery(error: io::Error, recovery: &Path) -> io::Error {
         io::Error::new(
             error.kind(),
             format!(
                 "{error}; inspect retained staging at last known path {}",
-                self.recovery.display()
+                recovery.display()
             ),
         )
     }

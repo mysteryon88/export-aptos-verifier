@@ -2,7 +2,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 use regex::Regex;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
 
 use export_aptos_verifier_core::curves::create_adapter;
 use export_aptos_verifier_core::error::{Error, Result};
@@ -12,8 +11,8 @@ use export_aptos_verifier_core::formats::{
 };
 use export_aptos_verifier_core::local_verify;
 use export_aptos_verifier_core::movegen::{
-    generate_move_package_with_framework_rev, proof_data_snippet, GenerateMovePackageOptions,
-    MovegenMode, DEFAULT_APTOS_FRAMEWORK_REV,
+    generate_move_package_with_framework_rev, proof_data_snippet, run_aptos_test,
+    GenerateMovePackageOptions, MovegenMode, DEFAULT_APTOS_FRAMEWORK_REV,
 };
 
 #[derive(Parser)]
@@ -323,38 +322,5 @@ fn validate_account_address(value: &str) -> Result<()> {
             "account_address must match 0x[0-9a-fA-F]{1,64}".to_string(),
         ));
     }
-    Ok(())
-}
-
-fn run_aptos_test(out_dir: &std::path::Path) -> Result<()> {
-    let aptos = ProcessCommand::new("aptos")
-        .arg("move")
-        .arg("test")
-        .arg("--package-dir")
-        .arg(out_dir)
-        .output();
-
-    match aptos {
-        Ok(out) => {
-            if !out.status.success() {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                return Err(Error::AptosTestFailed(format!(
-                    "ERR_APTOS_TEST_FAILED: {}\nstdout:\n{}\nstderr:\n{}",
-                    out.status, stdout, stderr
-                )));
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Error::AptosTestFailed(
-                "ERR_APTOS_CLI_NOT_FOUND: install Aptos CLI or run without --run-aptos-test"
-                    .to_string(),
-            ));
-        }
-        Err(err) => {
-            return Err(Error::AptosTestFailed(err.to_string()));
-        }
-    }
-
     Ok(())
 }
