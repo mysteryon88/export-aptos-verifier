@@ -60,10 +60,10 @@ Common options:
 - `--module-name <name>`: defaults to `verifier`
 - `--account-address <address>`: defaults to `0x0`
 - `--mode library|entry|test`: defaults to `entry`
-- `--run-aptos-test`: runs `aptos move test --package-dir <out>`
+- `--run-aptos-test`: runs Aptos Move tests with build output outside the generated package
 - `--skip-local-verify`: skips local Arkworks proof verification
 - `--prepared`: intentionally returns `ERR_PREPARED_NOT_IMPLEMENTED`
-- `--force`: overwrites the output directory
+- `--force`: replaces only an empty or intact manifest-marked output directory. Set an external `--output-dir` when running native Aptos test or compile commands before regeneration.
 
 `--proof` is optional. Supplying proof data enables local verification and generated Move tests. `--public` is optional when `proof.json` already contains `publicSignals`. SP1 proofs carry public values inside the serialized proof wrapper, so SP1 commands do not use `--public`.
 

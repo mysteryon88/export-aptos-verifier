@@ -51,21 +51,21 @@ cargo run -- --vk examples/gnark-native/cubic/artifacts/bls12381/verification_ke
 cargo run -- --vk examples/sp1-groth16/fibonacci/artifacts/groth16_vk_v5.bin --proof examples/sp1-groth16/fibonacci/artifacts/fibonacci_proof.bin --out examples/generated/sp1_fibonacci_groth16 --account-address 0xCAFE --force
 ```
 
-Add `--run-aptos-test` to any command above to run `aptos move test --package-dir <out>` immediately after generation.
+Add `--run-aptos-test` to test immediately after generation with build output kept outside the verifier package.
 
 ## 3. Run Aptos Move Tests
 
 Run these after generation to verify the generated Move packages on Aptos.
 
 ```sh
-aptos move test --package-dir examples/generated/ark_mimc_bn254_arkworks
-aptos move test --package-dir examples/generated/ark_mimc_bls12381_arkworks
-aptos move test --package-dir examples/generated/ark_mimc_bn254_snarkjs
-aptos move test --package-dir examples/generated/ark_mimc_bls12381_snarkjs
-aptos move test --package-dir examples/generated/mul_circuit_bls12381_snarkjs
-aptos move test --package-dir examples/generated/gnark_cubic_bn254_json
-aptos move test --package-dir examples/generated/gnark_cubic_bls12381_bin
-aptos move test --package-dir examples/generated/sp1_fibonacci_groth16
+aptos move test --package-dir examples/generated/ark_mimc_bn254_arkworks --output-dir .tmp/aptos-build/ark_mimc_bn254_arkworks
+aptos move test --package-dir examples/generated/ark_mimc_bls12381_arkworks --output-dir .tmp/aptos-build/ark_mimc_bls12381_arkworks
+aptos move test --package-dir examples/generated/ark_mimc_bn254_snarkjs --output-dir .tmp/aptos-build/ark_mimc_bn254_snarkjs
+aptos move test --package-dir examples/generated/ark_mimc_bls12381_snarkjs --output-dir .tmp/aptos-build/ark_mimc_bls12381_snarkjs
+aptos move test --package-dir examples/generated/mul_circuit_bls12381_snarkjs --output-dir .tmp/aptos-build/mul_circuit_bls12381_snarkjs
+aptos move test --package-dir examples/generated/gnark_cubic_bn254_json --output-dir .tmp/aptos-build/gnark_cubic_bn254_json
+aptos move test --package-dir examples/generated/gnark_cubic_bls12381_bin --output-dir .tmp/aptos-build/gnark_cubic_bls12381_bin
+aptos move test --package-dir examples/generated/sp1_fibonacci_groth16 --output-dir .tmp/aptos-build/sp1_fibonacci_groth16
 ```
 
 ## 4. Generate VK-Only Packages
@@ -105,16 +105,16 @@ cargo run -- --vk target/tmp-vk-only/ark_mimc_bls12381_vk_only.json --out exampl
 For snarkjs VK-only packages, run compile checks:
 
 ```sh
-aptos move compile --package-dir examples/generated/ark_mimc_bn254_snarkjs_vk_only
-aptos move compile --package-dir examples/generated/ark_mimc_bls12381_snarkjs_vk_only
-aptos move compile --package-dir examples/generated/mul_circuit_bls12381_snarkjs_vk_only
+aptos move compile --package-dir examples/generated/ark_mimc_bn254_snarkjs_vk_only --output-dir .tmp/aptos-build/ark_mimc_bn254_snarkjs_vk_only
+aptos move compile --package-dir examples/generated/ark_mimc_bls12381_snarkjs_vk_only --output-dir .tmp/aptos-build/ark_mimc_bls12381_snarkjs_vk_only
+aptos move compile --package-dir examples/generated/mul_circuit_bls12381_snarkjs_vk_only --output-dir .tmp/aptos-build/mul_circuit_bls12381_snarkjs_vk_only
 ```
 
 For Arkworks VK-only packages, run compile checks:
 
 ```sh
-aptos move compile --package-dir examples/generated/ark_mimc_bn254_arkworks_vk_only
-aptos move compile --package-dir examples/generated/ark_mimc_bls12381_arkworks_vk_only
+aptos move compile --package-dir examples/generated/ark_mimc_bn254_arkworks_vk_only --output-dir .tmp/aptos-build/ark_mimc_bn254_arkworks_vk_only
+aptos move compile --package-dir examples/generated/ark_mimc_bls12381_arkworks_vk_only --output-dir .tmp/aptos-build/ark_mimc_bls12381_arkworks_vk_only
 ```
 
 ## Proof Data Helpers

@@ -156,11 +156,7 @@ pub fn generate_move_package_with_framework_rev(
         .collect::<Result<_>>()?;
     let public_inputs_bytes = render_bytes(&raw_public_inputs);
     let public_inputs_rendered = render::vector_of_hex(&public_inputs_bytes);
-    let invalid_public_inputs = invalid_public_inputs(public_inputs);
-    let invalid_public_inputs_bytes: Vec<Vec<u8>> = invalid_public_inputs
-        .iter()
-        .map(|value| adapter.serialize_fr_public_input(value))
-        .collect::<Result<_>>()?;
+    let invalid_public_inputs_bytes = invalid_public_inputs(adapter, &raw_public_inputs)?;
     let invalid_public_inputs_rendered = render_bytes_vector(&invalid_public_inputs_bytes);
     let modulus = adapter.scalar_modulus_le();
     let mut modulus_plus_one = modulus.clone();
@@ -403,16 +399,22 @@ fn serialization_format(curve: CurveKind) -> &'static str {
     }
 }
 
-fn invalid_public_inputs(public_inputs: &[String]) -> Vec<String> {
-    let mut invalid = public_inputs.to_vec();
-    if let Some(last) = invalid.last_mut() {
-        *last = if last == "0" {
-            "1".to_string()
-        } else {
-            "0".to_string()
-        };
-    }
-    invalid
+fn invalid_public_inputs(
+    adapter: &dyn CurveAdapter,
+    public_inputs: &[Vec<u8>],
+) -> Result<Vec<Vec<u8>>> {
+    let Some((last, prefix)) = public_inputs.split_last() else {
+        return Ok(Vec::new());
+    };
+    let zero = adapter.serialize_fr_public_input(&"0".to_owned())?;
+    let replacement = if *last == zero {
+        adapter.serialize_fr_public_input(&"1".to_owned())?
+    } else {
+        zero
+    };
+    let mut invalid = prefix.to_vec();
+    invalid.push(replacement);
+    Ok(invalid)
 }
 
 fn validate_aptos_framework_rev(value: &str) -> Result<()> {
@@ -681,6 +683,29 @@ pub fn run_aptos_test(package_dir: &Path) -> Result<()> {
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
+    #[test]
+    fn negative_test_changes_the_value_of_a_padded_zero_for_both_curves() {
+        for curve in ["bn254", "bls12381"] {
+            let adapter = crate::curves::create_adapter(curve).unwrap();
+            let two = adapter.serialize_fr_public_input(&"2".to_owned()).unwrap();
+            let zero = adapter
+                .serialize_fr_public_input(&"000".to_owned())
+                .unwrap();
+            assert_eq!(
+                zero,
+                adapter.serialize_fr_public_input(&"0".to_owned()).unwrap()
+            );
+            let expected = vec![
+                two.clone(),
+                adapter.serialize_fr_public_input(&"1".to_owned()).unwrap(),
+            ];
+            assert_eq!(
+                super::invalid_public_inputs(adapter.as_ref(), &[two, zero]).unwrap(),
+                expected,
+            );
+        }
+    }
+
     use super::*;
     use std::fs;
 

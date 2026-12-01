@@ -51,6 +51,35 @@ fn ark_mimc_bundle_mode_generates_output() {
         .success();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn generation_and_force_accept_an_unrelated_group_writable_cwd_ancestor() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = temp_output_dir("independent_cwd");
+    let shared = root.join("shared");
+    let cwd = shared.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o770)).unwrap();
+
+    let bundle = repo_root().join("examples/ark-mimc/artifacts/bn254/groth16_artifacts.json");
+    let output = root.join("verifier");
+    for force in [false, true] {
+        let mut command = Command::cargo_bin("export-aptos-verifier").unwrap();
+        command
+            .current_dir(&cwd)
+            .arg("--bundle")
+            .arg(&bundle)
+            .arg("--out")
+            .arg(&output);
+        if force {
+            command.arg("--force");
+        }
+        command.assert().success();
+        assert!(output.join("verifier-manifest.json").is_file());
+    }
+}
+
 #[test]
 fn bundle_and_vk_cannot_be_used_together() {
     let repo = repo_root();
