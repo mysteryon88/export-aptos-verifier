@@ -28,6 +28,59 @@ jobs:
           unzip -q /tmp/aptos.zip -d "$HOME/.local/bin"
           chmod +x "$HOME/.local/bin/aptos"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Verify the build-account handoff
+        env:
+          TEMP: "${{ github.workspace }}/.tmp"
+          TMP: "${{ github.workspace }}/.tmp"
+          TMPDIR: "${{ github.workspace }}/.tmp"
+          CARGO_TARGET_DIR: "${{ github.workspace }}/.tmp/workspace-target"
+        run: |
+          set -euo pipefail
+          handoff="$GITHUB_WORKSPACE/.tmp/handoff"
+          install -d -m 755 "$handoff"
+          bundle="$PWD/examples/ark-mimc/artifacts/bn254/groth16_artifacts.json"
+          check_private() {
+            local dir_mode file_mode
+            dir_mode=$(stat -c %a "$1")
+            file_mode=$(stat -c %a "$1/Move.toml")
+            if (( (8#$dir_mode & 0777) != 0700 || (8#$file_mode & 0777) != 0600 )); then
+              echo "Unexpected verifier permissions: directory=$dir_mode, manifest=$file_mode" >&2
+              return 1
+            fi
+          }
+          builder_uid=$(id -u nobody)
+          builder_gid=$(id -g nobody)
+          if [[ "$builder_uid" == 0 || "$(id -u)" == "$builder_uid" ]]; then
+            echo "The build account must have a distinct, non-root UID" >&2
+            exit 1
+          fi
+          cargo run --locked --bin export-aptos-verifier -- --bundle "$bundle" --out "$handoff/original"
+          check_private "$handoff/original"
+          install -m 755 "$(command -v aptos)" "$handoff/aptos"
+          sudo install -d -m 700 -o "$builder_uid" -g "$builder_gid" "$handoff/build-user"
+          sudo cp -a "$handoff/original" "$handoff/build-user/verifier"
+          sudo chown -R "$builder_uid:$builder_gid" "$handoff/build-user/verifier"
+
+          # Expose only the test directory without opening any runner workspace ancestors.
+          sudo unshare --mount --propagation private bash -euo pipefail -c '
+            mount --bind "$1" /mnt
+            cd /mnt/build-user
+            builder=(setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs --reset-env)
+            if ! "${builder[@]}" test -x /mnt || ! "${builder[@]}" test -r /mnt/build-user/verifier/Move.toml; then
+              echo "The build account cannot traverse its copy" >&2
+              exit 1
+            fi
+            if "${builder[@]}" test -w /mnt/original || "${builder[@]}" test -r /mnt/original/Move.toml; then
+              echo "The build account can access the original verifier" >&2
+              exit 1
+            fi
+            "${builder[@]}" env MOVE_HOME=/mnt/build-user/move-cache TEMP=/mnt/build-user \
+              TMP=/mnt/build-user TMPDIR=/mnt/build-user /mnt/aptos move test \
+              --package-dir /mnt/build-user/verifier --output-dir /mnt/build-user/build
+          ' handoff "$handoff" "$builder_uid" "$builder_gid"
+
+          cargo run --locked --bin export-aptos-verifier -- --bundle "$bundle" --out "$handoff/original" --force
+          check_private "$handoff/original"
       - name: Verify locked dependency graph
         run: cargo metadata --format-version 1 --locked --no-deps
       - name: Format
@@ -50,37 +103,6 @@ jobs:
         run: |
           cargo install cargo-deny --version 0.20.2 --locked
           cargo deny check
-
-      - name: Verify the build-account handoff
-        env:
-          TEMP: "${{ github.workspace }}/.tmp"
-          TMP: "${{ github.workspace }}/.tmp"
-          TMPDIR: "${{ github.workspace }}/.tmp"
-          CARGO_TARGET_DIR: "${{ github.workspace }}/.tmp/workspace-target"
-        run: |
-          set -euo pipefail
-          handoff="$GITHUB_WORKSPACE/.tmp/handoff"
-          install -d -m 755 "$handoff"
-          bundle="$PWD/examples/ark-mimc/artifacts/bn254/groth16_artifacts.json"
-          cargo run --locked --bin export-aptos-verifier -- --bundle "$bundle" --out "$handoff/original"
-          test "$(stat -c %a "$handoff/original")" = 700
-          test "$(stat -c %a "$handoff/original/Move.toml")" = 600
-          test "$(id -u)" != "$(id -u nobody)"
-          sudo -u nobody test -x "$handoff"
-          if sudo -u nobody test -w "$handoff/original" || sudo -u nobody test -w "$handoff/original/Move.toml"; then
-            echo "Build account can write the original verifier" >&2
-            exit 1
-          fi
-          install -m 755 "$(command -v aptos)" "$handoff/aptos"
-          sudo install -d -o nobody -g "$(id -gn nobody)" "$handoff/build-user"
-          sudo cp -a "$handoff/original" "$handoff/build-user/verifier"
-          sudo chown -R nobody:"$(id -gn nobody)" "$handoff/build-user/verifier"
-          sudo -u nobody env MOVE_HOME="$handoff/build-user/move-cache" \
-            TEMP="$handoff/build-user" TMP="$handoff/build-user" TMPDIR="$handoff/build-user" \
-            "$handoff/aptos" move test --package-dir "$handoff/build-user/verifier" --output-dir "$handoff/build-user/build"
-          cargo run --locked --bin export-aptos-verifier -- --bundle "$bundle" --out "$handoff/original" --force
-          test "$(stat -c %a "$handoff/original")" = 700
-          test "$(stat -c %a "$handoff/original/Move.toml")" = 600
 
   windows-native:
     runs-on: windows-latest
