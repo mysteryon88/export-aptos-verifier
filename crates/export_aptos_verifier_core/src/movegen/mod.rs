@@ -542,9 +542,17 @@ fn validate_generated_output(
         v.as_str()
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
     };
+    let compatible_generator = [env!("CARGO_PKG_VERSION"), "0.5.0"]
+        .into_iter()
+        .any(|version| {
+            manifest["generator"]
+                == serde_json::json!({
+                    "name": env!("CARGO_PKG_NAME"),
+                    "version": version,
+                })
+        });
     if manifest["schema"] != MANIFEST_SCHEMA
-        || manifest["generator"]
-            != serde_json::json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")})
+        || !compatible_generator
         || manifest["protocol"] != "groth16"
         || manifest["package"] != options.package_name
         || manifest["module"] != options.module_name
@@ -734,7 +742,32 @@ mod tests {
         fs::write(marker.join("keep"), "user data").unwrap();
         assert!(generate_move_package(&marker, adapter.as_ref(), &inputs, &options).is_err());
         assert_eq!(fs::read(marker.join("keep")).unwrap(), b"user data");
-        for mutation in ["extra", "changed", "identity", "inventory", "legacy"] {
+        let prior = parent.path().join("previous-patch");
+        generate_move_package(&prior, adapter.as_ref(), &inputs, &options).unwrap();
+        let prior_manifest = prior.join(MANIFEST_FILE_NAME);
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&fs::read(&prior_manifest).unwrap()).unwrap();
+        old["generator"]["version"] = serde_json::json!("0.5.0");
+        fs::write(&prior_manifest, serde_json::to_vec(&old).unwrap()).unwrap();
+        generate_move_package(&prior, adapter.as_ref(), &inputs, &options).unwrap();
+        let upgraded: serde_json::Value =
+            serde_json::from_slice(&fs::read(&prior_manifest).unwrap()).unwrap();
+        assert_eq!(upgraded["generator"]["version"], env!("CARGO_PKG_VERSION"));
+        fs::write(&prior_manifest, serde_json::to_vec(&old).unwrap()).unwrap();
+        fs::write(prior.join("sources/verifier.move"), "user modification").unwrap();
+        assert!(generate_move_package(&prior, adapter.as_ref(), &inputs, &options).is_err());
+        assert_eq!(
+            fs::read(prior.join("sources/verifier.move")).unwrap(),
+            b"user modification",
+        );
+        for mutation in [
+            "extra",
+            "changed",
+            "identity",
+            "inventory",
+            "legacy",
+            "unknown-version",
+        ] {
             let out = parent.path().join(mutation);
             generate_move_package(&out, adapter.as_ref(), &inputs, &options).unwrap();
             match mutation {
@@ -750,6 +783,8 @@ mod tests {
                         manifest["package"] = serde_json::json!("other");
                     } else if other == "inventory" {
                         manifest["files"]["unexpected.txt"] = serde_json::json!("00".repeat(32));
+                    } else if other == "unknown-version" {
+                        manifest["generator"]["version"] = serde_json::json!("0.5.99");
                     } else {
                         manifest.as_object_mut().unwrap().remove("files");
                     }
